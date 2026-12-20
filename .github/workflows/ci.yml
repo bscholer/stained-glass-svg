@@ -20,6 +20,11 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest httpx
       - run: pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 3D builder geometry tests
+        run: node --test tests/js/*.test.mjs
 
   docker:
     needs: test

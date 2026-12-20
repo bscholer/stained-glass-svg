@@ -30,6 +30,29 @@ docker run -p 8080:8080 ghcr.io/bscholer/stained-glass-svg:latest
 
 Open http://localhost:8080, drop in a drawing, tweak, download the SVG.
 
+## 3D builder
+
+The **build 3D** tab designs 3D pieces: toppers, lanterns, houses, churches.
+
+- **Start from** a template (star topper, chapel, cottage, lantern) or a blank table.
+- **Add parts** freely: walls (any number of sides, straight or tapered), towers,
+  gable roofs, steeples, stars. A new part sits on top of the selected one.
+  Doors, windows, hearts and other flat pieces go on a face. Roosters and crosses
+  stand on top. Where parts overlap they cut each other back, so a tower against
+  a nave or a base pushed up into a star comes out as clean, flat pieces.
+- **Glass thickness**: square-ground edges collide on outward folds, which threw
+  off the first star topper. Every edge on an outward fold is shortened by
+  `t · tan((180° − angle) / 2)` so the back corners of the two pieces meet and
+  the solder bead fills the V. The seams table and the colored seams in the
+  view flag folds that are very sharp or leave a wide V.
+- **Export** a Cricut SVG (one of each template, true inches), a printable
+  pattern with angle gauges, or open the pieces in the 2D editor for the
+  grinder-bit check and node edits.
+
+The geometry lives in `static/glass3d/geom.js` (no DOM; tested with
+`node --test tests/js/*.test.mjs`). three.js and polygon-clipping are vendored
+in `static/vendor/`, so the page still makes no third-party requests.
+
 ## CLI
 
 ```bash

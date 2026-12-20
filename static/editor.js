@@ -897,3 +897,17 @@ function installPieces(pieces, W, H, mode, name) {
   updateStat(); refreshDownload();
   if (state.mode === "pieces") toolHint(TOOL_HINTS.nodes, true);
 }
+
+// ---------- hand-off from the 3D builder ---------------------------------
+// The 3D tab lays one of each glass template on a sheet and opens it here, so
+// the grinder-bit check, node editing and download work on 3D pieces too.
+window.glass2svgEditor = {
+  openPieces(pieces, W, H, name, longEdgeIn) {
+    const toNodes = (r) => r.map(([x, y]) => ({ p: [x, y], cin: null, cout: null }));
+    $("final_size").value = (+longEdgeIn).toFixed(2);
+    setMode("pieces");
+    $("err").hidden = true;
+    installPieces(pieces.map((pc) => ({ rings: pc.rings.map(toNodes) })),
+      Math.round(W), Math.round(H), "pieces", name);
+  },
+};

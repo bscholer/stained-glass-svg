@@ -171,6 +171,47 @@
 
   footer { border-top: 2px solid var(--lead); padding: 6px clamp(16px, 4vw, 48px); font-size: 11px; opacity: .6; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; flex: 0 0 auto; }
   footer a { color: inherit; }
+
+  /* top-level tabs: 2D trace / 3D build */
+  .tabs { display: flex; border: 2px solid var(--ink); margin-right: auto; margin-left: 24px; }
+  .tabs button { border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; padding: 6px 14px; cursor: pointer; }
+  .tabs button.on { background: var(--ink); color: var(--paper); }
+  main[hidden] { display: none; }
+
+  /* 3D builder */
+  #main3d { grid-template-columns: 290px 1fr 330px; }
+  @media (max-width: 1100px) { #main3d { grid-template-columns: 260px 1fr; } #main3d .side3d { grid-column: 1 / -1; border-left: 0; border-top: 2px solid var(--lead); } }
+  @media (max-width: 860px) { #main3d { grid-template-columns: 1fr; } #main3d .stage3d { min-height: 60vh; order: -1; } .tagline { display: none; } }
+  .side3d { border-left: 2px solid var(--lead); padding: 14px 18px 30px; overflow-y: auto; min-width: 0; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .tiles button { background: transparent; border: 2px solid var(--rule); color: var(--ink); font: inherit; font-size: 11px; padding: 6px 2px; cursor: pointer; }
+  .tiles button:hover { border-color: var(--ink); background: #fff8ea; }
+  .tiles button.on { border-color: var(--ink); background: #fff8ea; }
+  .plist { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+  .plist button { text-align: left; background: transparent; border: 1px solid transparent; color: var(--ink); font: inherit; font-size: 12px; padding: 3px 6px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+  .plist button:hover { border-color: var(--rule); }
+  .plist button.on { border-color: var(--ink); background: #fff8ea; }
+  .plist .sw, .swatches button { width: 12px; height: 12px; border: 1px solid var(--ink); display: inline-block; flex: none; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .swatches button { width: 22px; height: 22px; cursor: pointer; padding: 0; }
+  .swatches button.on { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .stage3d { position: relative; min-height: 0; min-width: 0; background: #faf7f0; }
+  .stage3d canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .viewbar { position: absolute; top: 10px; right: 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .viewbar .btn:not(.on) { background: var(--paper); }
+  .stage3d .toolhint { left: 12px; bottom: 10px; }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .tbl td { padding: 3px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  .tbl td.r { text-align: right; padding-left: 8px; white-space: nowrap; }
+  .st-ok { color: var(--teal); } .st-wide, .st-sharp { color: #b5651d; } .st-collide { color: var(--wine); }
+  .warn3d { border: 2px solid var(--wine); color: var(--wine); padding: 6px 8px; font-size: 11px; margin: 8px 0; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .controls3d *, .side3d * { min-width: 0; }
+  .side3d .row label, .controls3d .row label { flex: 0 0 96px; font-size: 12px; }
+  .side3d .row select, .controls3d .row select { flex: 1; }
+  .side3d .row output, .controls3d .row output { min-width: 6ch; }
+  .controls3d { border-right: 2px solid var(--lead); padding: 14px clamp(14px, 2vw, 20px) 30px; overflow-y: auto; min-width: 0; }
+  @media (max-width: 860px) { .controls3d { border-right: 0; border-bottom: 2px solid var(--lead); } }
 </style>
 </head>
 <body>
@@ -180,10 +221,14 @@
     <img class="logo" src="/static/favicon.svg" alt="" aria-hidden="true">
     <h1>glass<em>2</em>svg</h1>
   </div>
+  <div class="tabs" role="tablist">
+    <button type="button" id="tab2d" class="on" role="tab" aria-selected="true">trace 2D</button>
+    <button type="button" id="tab3d" role="tab" aria-selected="false">build 3D</button>
+  </div>
   <p class="tagline">stained-glass drawings → clean, cuttable pieces. edit, then cut.</p>
 </header>
 
-<main>
+<main id="main2d">
   <section class="controls">
     <div class="drop" id="drop">
       <strong>drop a drawing</strong>
@@ -252,13 +297,98 @@
     </div>
   </section>
 </main>
+<main id="main3d" hidden>
+  <section class="controls3d">
+    <fieldset style="margin-top:0">
+      <legend>Start from</legend>
+      <div class="tiles" id="presets"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Add a part</legend>
+      <div class="tiles" id="addParts"></div>
+      <p class="note">Solid parts go on top of the selected part (or the table). Doors, windows and toppers go on the selected part's face.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Parts</legend>
+      <div class="plist" id="plist"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Glass</legend>
+      <div class="row"><label for="g3t">thickness</label><select id="g3t" class="selnum">
+        <option value="0.0787">2 mm</option>
+        <option value="0.118" selected>3 mm (standard)</option>
+        <option value="0.125">1/8″</option>
+        <option value="0.157">4 mm</option>
+      </select></div>
+      <div class="row"><label for="g3ref">model is the</label><select id="g3ref" class="selnum">
+        <option value="outside" selected>outside face</option>
+        <option value="center">middle of the glass</option>
+      </select></div>
+      <div class="check"><input type="checkbox" id="g3trim" checked><label for="g3trim">trim pieces so corners meet</label></div>
+      <p class="note">Square-ground edges collide on outward folds. Trimming shortens those edges so the back corners touch and the solder bead fills the V.</p>
+    </fieldset>
+  </section>
+  <section class="stage3d" id="stage3d">
+    <canvas id="c3d"></canvas>
+    <div class="viewbar">
+      <button type="button" class="btn" data-view="front">front</button>
+      <button type="button" class="btn" data-view="side">side</button>
+      <button type="button" class="btn" data-view="iso">3/4</button>
+      <button type="button" class="btn" data-view="top">top</button>
+      <button type="button" class="btn on" id="g3seams" title="color the solder seams by how well they fit">joint colors</button>
+      <button type="button" class="btn" id="g3undo" disabled>undo</button>
+    </div>
+    <div class="toolhint" id="hint3d">click a part to select it · drag to orbit · wheel to zoom</div>
+  </section>
+  <section class="side3d">
+    <div id="inspector"></div>
+    <fieldset>
+      <legend>Pieces</legend>
+      <div id="g3warn"></div>
+      <table class="tbl" id="g3pieces"></table>
+      <div class="btnrow">
+        <button type="button" class="dl" id="g3cricut">Cricut SVG</button>
+        <button type="button" class="dl" id="g3labeled">pattern + gauges SVG</button>
+        <button type="button" class="btn" id="g3edit">edit pieces in 2D</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Seams</legend>
+      <table class="tbl" id="g3seamtbl"></table>
+      <p class="note">Angle = inside angle between the two glass faces. Over 180° is an inward fold. Gap = width of the V the solder fills.</p>
+    </fieldset>
+  </section>
+</main>
 
 <footer>
-  <span>wheel = zoom · drag empty space = pan</span>
+  <span id="foothint">wheel = zoom · drag empty space = pan</span>
   <span>no trackers, no accounts, nothing stored — your image never leaves this request</span>
   <a href="https://github.com/bscholer/stained-glass-svg">github.com/bscholer/stained-glass-svg</a>
 </footer>
 
 <script src="/static/editor.js"></script>
+<script>
+// tabs: the 3D builder (three.js) only loads the first time it's opened
+(function () {
+  const t2 = document.getElementById("tab2d"), t3 = document.getElementById("tab3d");
+  let loaded = null;
+  function show(three) {
+    document.getElementById("main2d").hidden = three;
+    document.getElementById("main3d").hidden = !three;
+    t2.classList.toggle("on", !three); t3.classList.toggle("on", three);
+    t2.setAttribute("aria-selected", !three); t3.setAttribute("aria-selected", three);
+    document.getElementById("foothint").textContent = three
+      ? "drag = orbit · right-drag = pan · wheel = zoom"
+      : "wheel = zoom · drag empty space = pan";
+    if (three && !loaded) loaded = import("/static/glass3d/app3d.js").then((m) => m.init());
+    if (three && loaded) loaded.then(() => window.dispatchEvent(new Event("resize")));
+    try { localStorage.setItem("glass2svg-tab", three ? "3d" : "2d"); } catch (e) {}
+  }
+  t2.onclick = () => show(false);
+  t3.onclick = () => show(true);
+  window.glass2svgShowTab = show;
+  try { if (localStorage.getItem("glass2svg-tab") === "3d") show(true); } catch (e) {}
+})();
+</script>
 </body>
 </html>

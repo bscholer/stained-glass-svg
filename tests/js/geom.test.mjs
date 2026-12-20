@@ -1,0 +1,83 @@
+// Geometry tests for the 3D builder: node --test tests/js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+globalThis.polygonClipping = require("../../static/vendor/polygon-clipping.umd.min.js");
+const G = await import("../../static/glass3d/geom.js");
+const { PRESETS } = await import("../../static/glass3d/presets.js");
+const E = await import("../../static/glass3d/export.js");
+
+const near = (a, b, tol = 0.05) => Math.abs(a - b) < tol;
+const angleCounts = (m) => {
+  const out = {};
+  for (const s of m.seams) { const k = s.theta.toFixed(1); out[k] = (out[k] || 0) + 1; }
+  return out;
+};
+
+test("a closed box has 12 right-angle seams and gets trimmed by the glass thickness", () => {
+  const box = { id: 1, type: "prism", on: null, x: 0, z: 0, lift: 0, rot: 0, color: "#ccc",
+    p: { ...G.defaults("prism"), w: 4, d: 4, h: 4, capTop: true, capBottom: true } };
+  const m = G.buildModel([box], { thickness: 0.125 });
+  assert.equal(m.pieces.length, 6);
+  assert.equal(m.seams.length, 12);
+  for (const s of m.seams) assert.ok(near(s.theta, 90, 0.01));
+  // every edge of every face is on a 90° outward fold: trimmed by t·tan(45°) = t
+  for (const p of m.pieces) assert.ok(near(G.area2(p.cut2[0]), (4 - 0.25) ** 2, 1e-6));
+  assert.equal(m.groups.length, 1);
+  assert.equal(m.groups[0].count, 6);
+});
+
+test("trim and solder gap follow the fold angle", () => {
+  const t = 0.118;
+  assert.ok(near(G.trimFor(90, t), t, 1e-9));
+  assert.equal(G.trimFor(180, t), 0);
+  assert.equal(G.trimFor(210, t), 0); // inward folds don't collide on the outside-face model
+  assert.ok(G.trimFor(210, t, "center") > 0); // ...but do when the model is the glass middle
+  assert.ok(near(G.seamGap(90, t), 2 * t * Math.SQRT1_2, 1e-9));
+  assert.equal(G.seamStatus({ theta: 124.9 }, { thickness: t }), "ok");
+  assert.equal(G.seamStatus({ theta: 124.9 }, { thickness: t, trim: false }), "collide");
+  assert.equal(G.seamStatus({ theta: 40 }, { thickness: t }), "sharp");
+});
+
+test("star topper matches the hand-built star's angles and keeps the base cut into it", () => {
+  const m = G.buildModel(PRESETS.star.make());
+  const a = angleCounts(m);
+  assert.equal(a["124.9"], 10); // point ridges
+  assert.equal(a["60.1"], 10); // outer rim
+  assert.equal(a["210.3"], 8); // valleys (2 are taken by the base)
+  assert.equal(m.warnings.length, 0);
+  const total = m.groups.reduce((s, g) => s + g.count, 0);
+  assert.equal(total, m.pieces.length);
+});
+
+test("every template builds without warnings and exports", () => {
+  for (const [name, pr] of Object.entries(PRESETS)) {
+    const m = G.buildModel(pr.make());
+    assert.deepEqual(m.warnings, [], name);
+    assert.ok(!m.pieces.some((p) => p.trimFailed), name);
+    if (!m.pieces.length) continue;
+    const svg = E.cricutSVG(m);
+    assert.match(svg, /^<svg[^>]+width="[\d.]+in"/);
+    assert.equal((svg.match(/<path /g) || []).length, m.groups.length, name);
+    assert.match(E.labeledSVG(m, name), /Angle gauges|pieces/);
+    const sheet = E.editorSheet(m);
+    assert.equal(sheet.pieces.length, m.groups.length);
+  }
+});
+
+test("a steeple on a tower and a tower against the nave trim each other", () => {
+  const m = G.buildModel(PRESETS.chapel.make());
+  // the nave's front wall loses the strip the tower covers: two narrow pieces remain
+  const navePieces = m.pieces.filter((p) => p.partId === 1);
+  assert.ok(navePieces.some((p) => near(p.area, 0.9 * 3, 0.02)));
+  assert.equal(m.seams.filter((s) => s.status !== "ok").length, 0);
+});
+
+test("offsetRing moves each edge inward by its own amount", () => {
+  const sq = [[0, 0], [2, 0], [2, 2], [0, 2]];
+  const out = G.offsetRing(sq, [0.1, 0, 0.2, 0]);
+  assert.deepEqual(out.map((q) => q.map((x) => +x.toFixed(6))), [[0, 0.1], [2, 0.1], [2, 1.8], [0, 1.8]]);
+  assert.equal(G.offsetRing([[0, 0], [1, 0], [0.5, 0.2]], [0.5, 0.5, 0.5]), null);
+});
