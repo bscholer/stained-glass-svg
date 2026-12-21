@@ -785,7 +785,30 @@ function setMode(m) {
   state.mode = m;
   $("modePieces").classList.toggle("on", m === "pieces");
   $("modeLines").classList.toggle("on", m === "lines");
+  saveSettings();
 }
+
+// trace settings persist between visits
+const SETTINGS_KEY = "glass2svg-2d-settings";
+const SETTING_IDS = ["threshold", "straighten", "sigma", "simplify", "min_area", "min_width", "auto_threshold", "invert", "final_size", "line_width", "bit_size"];
+function saveSettings() {
+  const o = { mode: state.mode };
+  for (const id of SETTING_IDS) { const e = $(id); if (e) o[id] = e.type === "checkbox" ? e.checked : e.value; }
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(o)); } catch (e) { /* private mode */ }
+}
+(function restoreSettings() {
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch (e) { /* ignore */ }
+  if (o && typeof o === "object") {
+    for (const id of SETTING_IDS) {
+      const e = $(id); if (!e || !(id in o)) continue;
+      if (e.type === "checkbox") e.checked = !!o[id]; else e.value = String(o[id]);
+      if (e.type === "range") e.nextElementSibling.value = e.value;
+    }
+    if (o.mode === "pieces" || o.mode === "lines") setMode(o.mode);
+  }
+  for (const id of SETTING_IDS) { const e = $(id); if (e) e.addEventListener("change", saveSettings); }
+})();
 
 $("toolset").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;

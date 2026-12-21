@@ -204,6 +204,7 @@
   .tbl td { padding: 3px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
   .tbl td.r { text-align: right; padding-left: 8px; white-space: nowrap; }
   .st-ok { color: var(--teal); } .st-wide, .st-sharp { color: #b5651d; } .st-collide { color: var(--wine); }
+  .warn3d.ok { border-color: var(--teal, #2f8f6f); color: var(--teal, #2f8f6f); }
   .warn3d { border: 2px solid var(--wine); color: var(--wine); padding: 6px 8px; font-size: 11px; margin: 8px 0; }
   .btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .controls3d *, .side3d * { min-width: 0; }
@@ -302,11 +303,17 @@
     <fieldset style="margin-top:0">
       <legend>Start from</legend>
       <div class="tiles" id="presets"></div>
+      <div class="tiles" style="grid-template-columns:1fr 1fr;margin-top:5px">
+        <button type="button" id="g3save" title="download this design with all its settings">save design</button>
+        <button type="button" id="g3open" title="open a saved .glass3d.json design">open design…</button>
+      </div>
+      <input type="file" id="g3file" accept=".json,application/json" hidden>
+      <p class="note">Your design is kept in this browser between visits.</p>
     </fieldset>
     <fieldset>
       <legend>Add a part</legend>
       <div class="tiles" id="addParts"></div>
-      <p class="note">Solid parts go on top of the selected part (or the table). Doors, windows and toppers go on the selected part's face.</p>
+      <p class="note">Solid parts go on top of the selected part (or the table). Doors and windows are set into the selected part's face, with lead lines run to its edges so every piece can be cut. Toppers stand on its peak.</p>
     </fieldset>
     <fieldset>
       <legend>Parts</legend>

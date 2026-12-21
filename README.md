@@ -37,9 +37,18 @@ The **build 3D** tab designs 3D pieces: toppers, lanterns, houses, churches.
 - **Start from** a template (star topper, chapel, cottage, lantern) or a blank table.
 - **Add parts** freely: walls (any number of sides, straight or tapered), towers,
   gable roofs, steeples, stars. A new part sits on top of the selected one.
-  Doors, windows, hearts and other flat pieces go on a face. Roosters and crosses
-  stand on top. Where parts overlap they cut each other back, so a tower against
-  a nave or a base pushed up into a star comes out as clean, flat pieces.
+  Doors, windows, hearts and other flat pieces are set into a face. Roosters and
+  crosses stand on top. Where parts overlap they cut each other back, so a tower
+  against a nave or a base pushed up into a star comes out as clean, flat pieces.
+- **Buildable pieces**: glass can't have a hole in it, so every opening gets lead
+  lines, one straight up from its peak and one down each side (or one down from
+  the bottom of a round window), the way real stained-glass churches are leaded.
+  Deep inside corners are split by carrying an edge on across the piece. Each
+  piece is then checked for holes, slivers under 1/4″, deep notches and needle
+  points; problem pieces glow red in the view.
+- **Save / open design** downloads a `.glass3d.json` file with the parts and glass
+  settings. The current design is also kept in the browser between visits (the
+  2D trace settings are too).
 - **Glass thickness**: square-ground edges collide on outward folds, which threw
   off the first star topper. Every edge on an outward fold is shortened by
   `t · tan((180° − angle) / 2)` so the back corners of the two pieces meet and

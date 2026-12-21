@@ -37,8 +37,42 @@ function undo() {
   $("g3undo").disabled = !S.undo.length;
   update(true);
 }
+// a design: everything needed to rebuild the model exactly. The same shape
+// is cached in localStorage and saved/opened as a .glass3d.json file.
+const FORMAT = "glass2svg-3d", VERSION = 1;
+function designDoc() {
+  return { format: FORMAT, version: VERSION, saved: new Date().toISOString(), parts: S.parts, nextId: S.nextId,
+    glass: { thickness: S.thickness, ref: S.ref, trim: S.trim }, view: { seams: S.seams } };
+}
+// accepts a design file or the older localStorage shape; throws on junk
+function checkDesign(o) {
+  if (!o || typeof o !== "object" || !Array.isArray(o.parts)) throw new Error("not a 3D design file");
+  if (o.format && o.format !== FORMAT) throw new Error("not a 3D design file");
+  if (o.version > VERSION) throw new Error("this design was saved by a newer version of the app");
+  for (const p of o.parts) if (!p || typeof p.id !== "number" || !(p.type in PART_TYPES) || typeof p.p !== "object") throw new Error("the design has a part this app doesn't know");
+}
+function applyDesign(o) {
+  checkDesign(o);
+  const g = o.glass || o;
+  S.parts = o.parts;
+  S.nextId = Math.max(o.nextId || 0, ...o.parts.map((p) => p.id + 1), 1);
+  if (+g.thickness > 0 && +g.thickness < 1) S.thickness = +g.thickness;
+  if (g.ref === "outside" || g.ref === "center") S.ref = g.ref;
+  if (typeof g.trim === "boolean") S.trim = g.trim;
+  if (o.view && typeof o.view.seams === "boolean") S.seams = o.view.seams;
+  S.sel = null;
+}
+function syncGlassControls() {
+  $("g3t").value = String(S.thickness);
+  if ($("g3t").value !== String(S.thickness)) { // a custom thickness: show it as an option
+    $("g3t").append(el("option", { value: String(S.thickness) }, `${S.thickness}″`));
+    $("g3t").value = String(S.thickness);
+  }
+  $("g3ref").value = S.ref; $("g3trim").checked = S.trim;
+  $("g3seams").classList.toggle("on", S.seams);
+}
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify({ parts: S.parts, nextId: S.nextId, thickness: S.thickness, ref: S.ref, trim: S.trim })); } catch (e) { /* private mode */ }
+  try { localStorage.setItem(KEY, JSON.stringify(designDoc())); } catch (e) { /* private mode */ }
 }
 function descendants(id) {
   const out = new Set([id]);
@@ -219,10 +253,11 @@ function renderMeshes() {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.computeVertexNormals();
-    const sel = selSet.has(p.partId);
+    const sel = selSet.has(p.partId), bad = p.issues && p.issues.length;
     const mat = new THREE.MeshStandardMaterial({
       color: p.color || "#e9e4d6", roughness: 0.25, metalness: 0, transparent: true, opacity: 0.78,
-      side: THREE.DoubleSide, depthWrite: false, emissive: sel ? 0x3e7f74 : 0x000000, emissiveIntensity: sel ? 0.45 : 0,
+      side: THREE.DoubleSide, depthWrite: false,
+      emissive: bad ? 0xc0392b : sel ? 0x3e7f74 : 0x000000, emissiveIntensity: bad ? 0.7 : sel ? 0.45 : 0,
     });
     const mesh = new THREE.Mesh(g, mat);
     mesh.userData.partId = p.partId;
@@ -372,7 +407,10 @@ function renderPartList() {
 
 function renderPieces() {
   const m = S.model;
-  $("g3warn").replaceChildren(...m.warnings.map((w) => el("div", { class: "warn3d" }, w)));
+  const warn = m.warnings.map((w) => el("div", { class: "warn3d" }, w));
+  if (m.pieces.some((p) => p.issues && p.issues.length)) warn.push(el("p", { class: "note", style: "opacity:.8" }, "Problem pieces glow red in the view."));
+  else if (m.pieces.length) warn.push(el("div", { class: "warn3d ok" }, "Every piece can be cut: no holes, slivers or deep notches."));
+  $("g3warn").replaceChildren(...warn);
   const t = $("g3pieces"); t.replaceChildren();
   const total = m.groups.reduce((s, g) => s + g.count, 0);
   t.append(el("tr", {}, el("td", {}, el("b", {}, `${total} pieces`), ` · ${m.groups.length} templates`), el("td", { class: "r" }, "")));
@@ -433,9 +471,9 @@ function update(full, reframe = false) {
 // ---------------------------------------------------------------------------
 // exports
 // ---------------------------------------------------------------------------
-function download(text, name) {
+function download(text, name, type = "image/svg+xml") {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+  a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
@@ -464,6 +502,21 @@ export async function init() {
     window.glass2svgShowTab(false);
     window.glass2svgEditor.openPieces(sh.pieces, sh.W, sh.H, baseName() + "-pieces", sh.longEdgeIn);
   };
+  $("g3save").onclick = () => download(JSON.stringify(designDoc(), null, 1), baseName() + ".glass3d.json", "application/json");
+  $("g3open").onclick = () => $("g3file").click();
+  $("g3file").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    let o;
+    try { o = JSON.parse(await f.text()); checkDesign(o); } catch (err) {
+      hint(`couldn't open ${f.name}: ${err instanceof SyntaxError ? "not a JSON file" : err.message}`, true); return;
+    }
+    pushUndo();
+    applyDesign(o);
+    syncGlassControls();
+    update(true, true);
+    hint(`opened ${f.name}`, true);
+  };
   document.addEventListener("keydown", (e) => {
     if ($("main3d").hidden) return;
     const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || "") && document.activeElement.type !== "range";
@@ -474,18 +527,10 @@ export async function init() {
   let restored = false;
   try {
     const o = JSON.parse(localStorage.getItem(KEY));
-    if (o && Array.isArray(o.parts)) {
-      S.parts = o.parts; S.nextId = o.nextId || Math.max(0, ...o.parts.map((p) => p.id)) + 1;
-      if (o.thickness) S.thickness = o.thickness;
-      if (o.ref) S.ref = o.ref;
-      if (o.trim === false) S.trim = false;
-      restored = true;
-    }
-  } catch (e) { /* ignore */ }
+    if (o) { applyDesign(o); restored = true; }
+  } catch (e) { /* ignore a broken cache */ }
   if (!restored) { S.parts = PRESETS.star.make(); S.nextId = 3; }
-  $("g3t").value = String(S.thickness);
-  if ($("g3t").value !== String(S.thickness)) $("g3t").value = "0.118";
-  $("g3ref").value = S.ref; $("g3trim").checked = S.trim;
+  syncGlassControls();
   initThree();
   update(true);
   requestAnimationFrame(() => setView("iso"));

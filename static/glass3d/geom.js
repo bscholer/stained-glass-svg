@@ -87,9 +87,9 @@ export const FLAT_SHAPES = {
   round: Array.from({ length: 12 }, (_, i) => [0.5 * Math.cos(2 * Math.PI * i / 12), 0.5 + 0.5 * Math.sin(2 * Math.PI * i / 12)]),
   diamond: [[0, 0], [0.5, 0.5], [0, 1], [-0.5, 0.5]],
   heart: [[0, 0], [0.42, 0.42], [0.5, 0.66], [0.45, 0.86], [0.3, 0.97], [0.13, 0.95], [0, 0.82], [-0.13, 0.95], [-0.3, 0.97], [-0.45, 0.86], [-0.5, 0.66], [-0.42, 0.42]],
-  cross: [[-0.12, 0], [0.12, 0], [0.12, 0.62], [0.5, 0.62], [0.5, 0.8], [0.12, 0.8], [0.12, 1], [-0.12, 1], [-0.12, 0.8], [-0.5, 0.8], [-0.5, 0.62], [-0.12, 0.62]],
+  cross: [[-0.15, 0], [0.15, 0], [0.15, 0.56], [0.5, 0.56], [0.5, 0.84], [0.15, 0.84], [0.15, 1], [-0.15, 1], [-0.15, 0.84], [-0.5, 0.84], [-0.5, 0.56], [-0.15, 0.56]],
   rooster: [[-0.45, 0], [0.28, 0], [0.48, 0.33], [0.36, 0.52], [0.5, 0.9], [0.32, 1], [0.2, 0.71], [-0.12, 0.67], [-0.36, 0.9], [-0.56, 0.52]],
-  tree: [[0, 1], [0.24, 0.66], [0.13, 0.66], [0.38, 0.33], [0.22, 0.33], [0.5, 0.12], [0.08, 0.12], [0.08, 0], [-0.08, 0], [-0.08, 0.12], [-0.5, 0.12], [-0.22, 0.33], [-0.38, 0.33], [-0.13, 0.66], [-0.24, 0.66]],
+  tree: [[0, 1], [0.24, 0.66], [0.13, 0.66], [0.38, 0.33], [0.22, 0.33], [0.5, 0.14], [0.13, 0.14], [0.13, 0], [-0.13, 0], [-0.13, 0.14], [-0.5, 0.14], [-0.22, 0.33], [-0.38, 0.33], [-0.13, 0.66], [-0.24, 0.66]],
 };
 
 export function defaults(type) {
@@ -243,7 +243,7 @@ export function flatPolygon(part, parentSolid, pl) {
     const ex = nrm(sub(b1, b0));
     let ey = cross(f.n, ex);
     if (ey[1] < 0) ey = scl(ey, -1);
-    const o = add(add(scl(add(b0, b1), 0.5), scl(f.n, 0.02)), scl(ey, 0));
+    const o = scl(add(b0, b1), 0.5); // in the face plane: openings are set into the wall
     const pts = shape.map(([sx, sy]) => add(o, add(scl(ex, p.u + sx * p.w), scl(ey, p.v + sy * p.h))));
     return { vs: pts, n: f.n, rod: null };
   }
@@ -315,30 +315,167 @@ function aabb(vs) {
 }
 const boxesTouch = (a, b, e = 1e-3) => [0, 1, 2].every((i) => a.mn[i] <= b.mx[i] + e && b.mn[i] <= a.mx[i] + e);
 
-// face minus a set of 3D convex regions in its plane -> list of pieces
-function cutFace(face, holes3, pc) {
-  const B = basisFor(face.vs, face.n);
-  const close = (r) => [...r, r[0]];
-  let res = null;
-  for (const grid of [1e-5, 1e-4, 3e-4, 1e-3]) {
-    const snap = (q) => [Math.round(q[0] / grid) * grid, Math.round(q[1] / grid) * grid];
-    const subj = [close(cleanRing(face.vs.map(B.to2).map(snap)))];
-    const clips = holes3.filter((s) => s.length >= 3).map((s) => cleanRing(s.map(B.to2)).map(snap))
-      .map((r) => cleanRing(r)).filter((r) => r.length >= 3 && Math.abs(area2(r)) > 1e-5).map((r) => [close(r)]);
-    try { res = clips.length ? pc.difference(subj, ...clips) : [subj]; break; } catch (e) { res = null; }
+// 2D frame on a face with e2 pointing "up" the face (world +y projected),
+// so lead lines can run vertically the way a glazier draws them
+function uprightBasis(vs, n) {
+  let up = sub([0, 1, 0], scl(n, n[1]));
+  if (len(up) < 0.3) up = sub([0, 0, -1], scl(n, -n[2])); // flat faces: "up" = away from the viewer
+  const e2 = nrm(up), e1 = cross(e2, n), o = vs[0];
+  return {
+    o, e1, e2, n,
+    to2: (v) => { const d = sub(v, o); return [dot(d, e1), dot(d, e2)]; },
+    to3: ([u, w]) => add(o, add(scl(e1, u), scl(e2, w))),
+  };
+}
+
+const closeRing = (r) => [...r, r[0]];
+const polysOf = (res) => res.map((poly) => poly.map((r) => r.slice(0, -1)));
+
+// first hit of a ray (from p along +/-y) with any ring edge, ignoring hits closer than `skip`
+function castY(p, dir, rings, skip = 1e-3) {
+  let best = Infinity;
+  for (const r of rings) for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length];
+    if ((a[0] - p[0]) * (b[0] - p[0]) > 0) continue; // edge doesn't straddle x
+    if (Math.abs(a[0] - b[0]) < 1e-9) { // vertical edge on the ray: take its near end
+      for (const q of [a, b]) { const t = (q[1] - p[1]) * dir; if (Math.abs(q[0] - p[0]) < 1e-6 && t > skip && t < best) best = t; }
+      continue;
+    }
+    const y = a[1] + (b[1] - a[1]) * (p[0] - a[0]) / (b[0] - a[0]);
+    const t = (y - p[1]) * dir;
+    if (t > skip && t < best) best = t;
   }
-  if (!res) return [];
+  return best;
+}
+
+// first hit of a ray from p along unit d with any ring edge
+function castRay(p, d, rings, skip = 1e-3, info = null) {
+  let best = Infinity;
+  for (const r of rings) for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length];
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    const den = d[0] * ey - d[1] * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const wx = a[0] - p[0], wy = a[1] - p[1];
+    const t = (wx * ey - wy * ex) / den, u = (wx * d[1] - wy * d[0]) / den;
+    if (u >= -1e-9 && u <= 1 + 1e-9 && t > skip && t < best) { best = t; if (info) info.edge = [ex, ey]; }
+  }
+  return best;
+}
+function thinRect(a, b, w) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / L * w, ny = (b[0] - a[0]) / L * w;
+  return [[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]];
+}
+
+// A deep inside corner (where a roof ridge or another part notches into a
+// face, or the crook of a cross) can't be scored: carry one of its edges on
+// across the piece, splitting it in two.
+function splitNotches(region, pc, W = 2e-4) {
+  for (let pass = 0; pass < 3; pass++) {
+    const polys2 = polysOf(region), rings2 = polys2.flat(), more = [];
+    for (const poly of polys2) {
+      // clean first: the cut lines leave hairline steps that look like notches
+      let r = cleanRing(poly[0], 0.004, 2e-5, 0.003); if (r.length < 3) continue;
+      if (area2(r) < 0) r = r.slice().reverse();
+      const n = r.length;
+      for (let i = 0; i < n; i++) {
+        const p = r[(i - 1 + n) % n], c = r[i], q = r[(i + 1) % n];
+        const a1 = Math.atan2(p[1] - c[1], p[0] - c[0]), a2 = Math.atan2(q[1] - c[1], q[0] - c[0]);
+        if (((a1 - a2) / DEG + 720) % 360 <= 255) continue;
+        // extend one of the corner's edges, the shorter way across, but not
+        // one that meets the far side at a needle angle
+        let best = null;
+        for (const from of [p, q]) {
+          const L = Math.hypot(c[0] - from[0], c[1] - from[1]); if (L < 1e-6) continue;
+          const d = [(c[0] - from[0]) / L, (c[1] - from[1]) / L];
+          const info = {};
+          const t = castRay(c, d, rings2, 1e-3, info);
+          if (!Number.isFinite(t)) continue;
+          const el = Math.hypot(info.edge[0], info.edge[1]);
+          const cos = Math.abs(d[0] * info.edge[0] + d[1] * info.edge[1]) / el;
+          const meet = Math.acos(Math.min(1, cos)) / DEG; // 90 = square
+          if (meet >= 25 && (!best || t < best.t)) best = { t, d, meet };
+        }
+        if (best && best.t > 0.03) more.push(thinRect(c, [c[0] + best.d[0] * best.t, c[1] + best.d[1] * best.t], W));
+      }
+    }
+    if (!more.length) break;
+    try { region = pc.difference(region, ...more.map((c) => [closeRing(c)])); } catch (e) { break; }
+  }
+  return region;
+}
+
+// A face, minus where other parts cut into it, with openings (doors,
+// windows) set into it. Glass can't have a hole in it, so every opening and
+// every hole gets lead lines: one straight up from its highest point and one
+// straight down from each side, ending at the next edge or opening. That
+// leaves only simple pieces: strips beside the opening, a piece above split
+// at the peak, a piece below.
+function subdivideFace(face, holes3, openings, pc) {
+  const B = uprightBasis(face.vs, face.n);
+  let region = null, grid = 0;
+  for (const g of [1e-5, 1e-4, 3e-4, 1e-3]) {
+    const snap = (q) => [Math.round(q[0] / g) * g, Math.round(q[1] / g) * g];
+    const subj = [closeRing(cleanRing(face.vs.map(B.to2).map(snap)))];
+    const clips = holes3.filter((h) => h.length >= 3).map((h) => cleanRing(cleanRing(h.map(B.to2)).map(snap)))
+      .filter((r) => r.length >= 3 && Math.abs(area2(r)) > 1e-5).map((r) => [closeRing(r)]);
+    try { region = clips.length ? pc.difference(subj, ...clips) : [subj]; grid = g; break; } catch (e) { region = null; }
+  }
+  if (!region) return [];
   const out = [];
-  for (const poly of res) {
-    const rings = poly.map((r) => cleanRing(r, 0.004, 2e-5, 0.003)).filter((r) => r.length >= 3);
-    if (!rings.length) continue;
+  const push = (rings, meta) => {
+    rings = rings.map((r) => cleanRing(r, 0.004, 2e-5, 0.003)).filter((r) => r.length >= 3);
+    if (!rings.length) return;
     let outer = rings[0];
     if (area2(outer) < 0) outer = outer.slice().reverse();
     const holes = rings.slice(1).map((h) => (area2(h) > 0 ? h.slice().reverse() : h));
-    const A = area2(outer) - holes.reduce((s, h) => s + Math.abs(area2(h)), 0);
-    if (A < 0.01) continue;
-    out.push({ basis: B, n: face.n, rings2: [outer, ...holes], area: A });
+    const A = area2(outer) - holes.reduce((s2, h) => s2 + Math.abs(area2(h)), 0);
+    if (A < 0.01) return;
+    out.push({ basis: B, n: face.n, rings2: [outer, ...holes], area: A, ...meta });
+  };
+  // openings become their own pieces, clipped to the face
+  const openPolys = [];
+  for (const o of openings) {
+    const ring = cleanRing(o.vs.map(B.to2));
+    if (ring.length < 3) continue;
+    let r = ring; if (area2(r) < 0) r = r.slice().reverse();
+    let res;
+    try { res = pc.intersection(region, [closeRing(r)]); } catch (e) { continue; }
+    for (const poly of polysOf(res)) {
+      openPolys.push(poly[0]);
+      for (const bit of polysOf(splitNotches([poly.map(closeRing)], pc))) push(bit, { opening: o.part });
+    }
   }
+  try { if (openPolys.length) region = pc.difference(region, ...openPolys.map((r) => [closeRing(r)])); } catch (e) { /* keep uncut */ }
+  // everything a lead line has to connect to the outside edge
+  const polys = polysOf(region);
+  const allRings = polys.flat();
+  const islands = [...openPolys, ...polys.flatMap((p) => p.slice(1))];
+  const W = 2e-4; // cut width; seams are matched with a 0.01" tolerance
+  const cutters = [];
+  const line = (x, y0, y1) => { if (Math.abs(y1 - y0) > 0.03 && Number.isFinite(y1)) cutters.push([[x - W, Math.min(y0, y1)], [x + W, Math.min(y0, y1)], [x + W, Math.max(y0, y1)], [x - W, Math.max(y0, y1)]]); };
+  for (const r of islands) {
+    const xs = r.map((q) => q[0]), ys = r.map((q) => q[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const tol = 1e-3;
+    const ymax = Math.max(...ys);
+    const top = r.filter((q) => q[1] > ymax - tol).sort((a, b) => Math.abs(a[0] - cx) - Math.abs(b[0] - cx))[0];
+    const xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys);
+    const left = r.filter((q) => q[0] < xmin + tol).sort((a, b) => a[1] - b[1])[0];
+    const right = r.filter((q) => q[0] > xmax - tol).sort((a, b) => a[1] - b[1])[0];
+    const up = castY(top, 1, allRings); line(top[0], top[1], top[1] + up);
+    // square-bottomed openings (doors, arched windows): lines down both sides.
+    // Rounded bottoms (a round window, a heart): one line down from the lowest point.
+    const flatBottom = left[1] < ymin + 0.02 && right[1] < ymin + 0.02 && xmax - xmin > 0.05;
+    const downs = flatBottom ? [left, right]
+      : [r.filter((q) => q[1] < ymin + tol).sort((a, b) => Math.abs(a[0] - cx) - Math.abs(b[0] - cx))[0]];
+    for (const q of downs) { const dn = castY(q, -1, allRings); line(q[0], q[1], q[1] - dn); }
+  }
+  if (cutters.length) {
+    try { region = pc.difference(region, ...cutters.map((c) => [closeRing(c)])); } catch (e) { /* keep */ }
+  }
+  region = splitNotches(region, pc);
+  for (const poly of polysOf(region)) push(poly, {});
   return out;
 }
 
@@ -362,20 +499,37 @@ export function buildModel(parts, opts = {}) {
     cellInfo.push({ id, planes: grown, box: aabb(vs) });
   }
 
+  // doors and windows are set into a face: group them by host face
+  const openingsOn = new Map();
+  for (const q of parts) {
+    if (q.type !== "flat" || q.mode !== "face") continue;
+    const host = solids.get(q.on);
+    if (!host || !host.walls.length) continue;
+    const fi = host.walls[((q.face || 0) % host.walls.length + host.walls.length) % host.walls.length];
+    const f = flatPolygon(q, host, placed.get(q.id));
+    const k = q.on + ":" + fi;
+    if (!openingsOn.has(k)) openingsOn.set(k, []);
+    openingsOn.get(k).push({ vs: f.vs, part: q });
+  }
   const pieces = [];
   for (const q of parts) {
     if (q.type === "flat") continue;
     const s = solids.get(q.id);
-    for (const f of s.faces) {
+    s.faces.forEach((f, fi) => {
       const fb = aabb(f.vs);
       const hidden = cellInfo.filter((c) => c.id !== q.id && boxesTouch(fb, c.box)).map((c) => clipAll(f.vs, c.planes)).filter((h) => h.length >= 3);
-      for (const pcs of cutFace(f, hidden, pc)) pieces.push({ ...pcs, partId: q.id, kind: f.kind, color: q.color, solid: true });
-    }
+      for (const pcs of subdivideFace(f, hidden, openingsOn.get(q.id + ":" + fi) || [], pc)) {
+        const o = pcs.opening;
+        delete pcs.opening;
+        pieces.push(o ? { ...pcs, partId: o.id, kind: o.shape || "opening", color: o.color, solid: true, hostId: q.id }
+          : { ...pcs, partId: q.id, kind: f.kind, color: q.color, solid: true });
+      }
+    });
   }
-  // flat decorations
+  // toppers standing on a peak (rooster, cross)
   const rods = [];
   for (const q of parts) {
-    if (q.type !== "flat") continue;
+    if (q.type !== "flat" || q.mode === "face") continue;
     const par = parts.find((r) => r.id === q.on);
     const f = flatPolygon(q, par ? solids.get(par.id) : null, placed.get(q.id));
     if (f.rod) rods.push(f.rod);
@@ -383,7 +537,11 @@ export function buildModel(parts, opts = {}) {
     const B = basisFor(f.vs, n);
     let ring = cleanRing(f.vs.map(B.to2));
     if (area2(ring) < 0) ring = ring.reverse();
-    pieces.push({ basis: B, n, rings2: [ring], area: area2(ring), partId: q.id, kind: q.shape || "flat", color: q.color, solid: false });
+    for (let bit of polysOf(splitNotches([[closeRing(ring)]], pc))) {
+      bit = bit.map((r) => cleanRing(r, 0.004, 2e-5, 0.003));
+      if (area2(bit[0]) < 0) bit[0] = bit[0].slice().reverse();
+      pieces.push({ basis: B, n, rings2: bit, area: area2(bit[0]), partId: q.id, kind: q.shape || "flat", color: q.color, solid: false });
+    }
   }
   pieces.forEach((p, i) => { p.index = i; });
 
@@ -391,12 +549,47 @@ export function buildModel(parts, opts = {}) {
   applyTrims(pieces, seams, t, trimOn, opts.ref);
   const groups = groupPieces(pieces);
   const warnings = [];
-  const holed = pieces.filter((p) => p.rings2.length > 1).length;
-  if (holed) warnings.push(`${holed} piece${holed > 1 ? "s have" : " has"} a hole in the middle where another part pokes through. Move or resize that part so it meets an edge.`);
+  for (const p of pieces) p.issues = cuttability(p.rings2);
+  const counts = {};
+  for (const p of pieces) for (const k of p.issues) counts[k] = (counts[k] || 0) + 1;
+  for (const [k, n] of Object.entries(counts)) warnings.push(`${n} piece${n > 1 ? "s" : ""}: ${ISSUE_TEXT[k]}`);
   const bad = pieces.filter((p) => p.trimFailed).length;
   if (bad) warnings.push(`${bad} piece${bad > 1 ? "s are" : " is"} too small for the glass thickness at these angles.`);
   for (const s of seams) s.status = seamStatus(s, opts);
   return { parts, placed, solids, pieces, seams, groups, rods, warnings, thickness: t, ref: opts.ref || "outside", trim: trimOn };
+}
+
+// ---------------------------------------------------------------------------
+// can it actually be cut? (the 3D counterpart of the 2D editor's checks)
+// ---------------------------------------------------------------------------
+export const ISSUE_TEXT = {
+  hole: "has a hole in it, which glass can't have. Move the part so it meets an edge.",
+  notch: "has a deep inside corner that can't be scored. Add a lead line there or round it off.",
+  sliver: "is a sliver under 1/4\" wide, which will break. Move an opening or a part away from the edge.",
+  point: "has a needle-sharp point under 20°, which will snap.",
+};
+export function cuttability(rings, o = {}) {
+  const issues = [];
+  if (rings.length > 1) issues.push("hole");
+  const r = rings[0], n = r.length;
+  let per = 0;
+  for (let i = 0; i < n; i++) { const a = r[i], b = r[(i + 1) % n]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  // width of the rectangle with the same area and perimeter (a long strip's
+  // width; a square's side). Slimmer than ~1/4" and it breaks when cut.
+  const A = Math.abs(area2(r)), s = per / 2, disc = s * s - 4 * A;
+  const width = disc > 0 ? (s - Math.sqrt(disc)) / 2 : Math.sqrt(A);
+  if (width < (o.minWidth ?? 0.22)) issues.push("sliver");
+  let notch = false, point = false;
+  for (let i = 0; i < n; i++) {
+    const p = r[(i - 1 + n) % n], c = r[i], q = r[(i + 1) % n];
+    const a1 = Math.atan2(p[1] - c[1], p[0] - c[0]), a2 = Math.atan2(q[1] - c[1], q[0] - c[0]);
+    let inside = ((a1 - a2) / DEG + 720) % 360; // interior angle (ring is CCW)
+    if (inside > (o.maxReflex ?? 255)) notch = true;
+    if (inside < (o.minPoint ?? 20) && Math.hypot(p[0] - c[0], p[1] - c[1]) > 0.05 && Math.hypot(q[0] - c[0], q[1] - c[1]) > 0.05) point = true;
+  }
+  if (notch) issues.push("notch");
+  if (point) issues.push("point");
+  return issues;
 }
 
 // ---------------------------------------------------------------------------
