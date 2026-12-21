@@ -58,7 +58,7 @@ jobs:
   deploy:
     name: bump homelab-config
     needs: docker
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,10 +72,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve the tag digest
+      - name: Resolve the tag and digest
         id: digest
         run: |
-          digest=$(docker buildx imagetools inspect "$IMAGE:${GITHUB_REF_NAME}" --format '{{.Manifest.Digest}}')
+          # Version tags deploy as vX.Y.Z. Main pushes deploy as sha-<short>.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="sha-${GITHUB_SHA::7}"; fi
+          digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
@@ -85,14 +88,15 @@ jobs:
       - name: Pin the new tag and push
         working-directory: homelab-config
         env:
+          TAG: ${{ steps.digest.outputs.tag }}
           DIGEST: ${{ steps.digest.outputs.digest }}
         run: |
           file=k8s/charts/services/glass2svg/values.yaml
-          sed -i -E "s|^  tag: .*|  tag: ${GITHUB_REF_NAME}@${DIGEST}|" "$file"
+          sed -i -E "s|^  tag: .*|  tag: ${TAG}@${DIGEST}|" "$file"
           if git diff --quiet; then echo "already deployed"; exit 0; fi
           git config user.name "glass2svg-deploy"
           git config user.email "glass2svg-deploy@users.noreply.github.com"
-          git commit -am "Deploy stained-glass-svg ${GITHUB_REF_NAME}"
+          git commit -am "Deploy stained-glass-svg ${TAG}"
           for i in 1 2 3; do
             git push origin HEAD:main && exit 0
             git pull --rebase origin main
